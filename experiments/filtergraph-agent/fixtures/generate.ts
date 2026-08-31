@@ -49,7 +49,26 @@ const clip = (n: number, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const layers = [
+// A second shape, selected with `--variant scaled`: two clips carry a scale
+// factor, which sends the generator down its split/geq/overlay branch. That
+// branch names its intermediate labels without a clip index.
+const variant = process.argv.includes('--variant')
+  ? process.argv[process.argv.indexOf('--variant') + 1]
+  : 'baseline';
+
+const scaled = (n: number) => clip(n, { encoding: { start: 0, end: 5, scale: 1.5 } });
+
+const layers = variant === 'scaled'
+  ? [
+      {
+        id: 'layer-0',
+        title: 'Base',
+        isEditorLayer: true,
+        editor: { muted: false, videoDisabled: false },
+        media: [scaled(1), scaled(2), clip(3)],
+      },
+    ]
+  : [
   {
     id: 'layer-0',
     title: 'Base',
@@ -64,7 +83,7 @@ const layers = [
     editor: { muted: false, videoDisabled: false },
     media: [clip(6), clip(7)],
   },
-];
+    ];
 
 const result = genRenderCmd(project, layers, 'new-media-id');
 
@@ -80,10 +99,10 @@ const baseline = {
 };
 
 writeFileSync(
-  join(here, 'baseline.json'),
+  join(here, `${variant}.json`),
   JSON.stringify(baseline, null, 2) + '\n',
 );
-writeFileSync(join(here, 'baseline.filtergraph'), graph + '\n');
+writeFileSync(join(here, `${variant}.filtergraph`), graph + '\n');
 
 console.log(`inputs:  ${baseline.inputs.length}`);
 console.log(`graph:   ${graph.length} chars, ${graph.split(';').length} chains`);
