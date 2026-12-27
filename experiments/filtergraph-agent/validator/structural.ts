@@ -37,20 +37,34 @@ export const validateStructure = (
   const graph = parseGraph(graphText);
   const findings: Finding[] = [];
 
-  // Every output label must have exactly one producer.
+  // A label is a link, not a variable. FFmpeg pairs each output label with the
+  // next input that reads it and then frees the name, so reusing a name after
+  // it has been consumed is legal and common. Only a name produced while a
+  // previous production is still unread is an error. Verified against
+  // ffmpeg 8.1.2: a graph reusing [original]/[dummy]/[base] per clip builds and
+  // renders correctly.
   const producers = new Map<string, string[]>();
   graph.nodes.forEach((n) =>
     n.outputs.forEach((label) => {
       producers.set(label, [...(producers.get(label) ?? []), n.id]);
     }),
   );
-  producers.forEach((ids, label) => {
-    if (ids.length > 1) {
-      findings.push({
-        code: 'duplicate-label',
-        detail: `[${label}] is produced by ${ids.length} nodes (${ids.join(', ')})`,
-      });
-    }
+
+  const open = new Set<string>();
+  const ordered = [...graph.nodes].sort(
+    (a, b) => a.chain - b.chain || a.position - b.position,
+  );
+  ordered.forEach((n) => {
+    n.inputs.forEach((label) => open.delete(label));
+    n.outputs.forEach((label) => {
+      if (open.has(label)) {
+        findings.push({
+          code: 'duplicate-label',
+          detail: `[${label}] is produced again by ${n.id} while an earlier production is still unread`,
+        });
+      }
+      open.add(label);
+    });
   });
 
   // Every consumed label must be produced, unless it names a file input.
@@ -67,11 +81,15 @@ export const validateStructure = (
         detail: `[${label}] is read by ${ids.join(', ')} but never produced`,
       });
     }
-    // FFmpeg links are point to point. A second reader needs split/asplit.
-    if (ids.length > 1) {
+    // FFmpeg links are point to point, but a name freed by its reader may be
+    // reused. Two readers are only a fault when they read the same still-open
+    // production, which the sequential pass above already accounts for: here it
+    // is a fault only if the readers outnumber the producers.
+    const produced = producers.get(label)?.length ?? 0;
+    if (ids.length > produced && !isFileInput(label)) {
       findings.push({
         code: 'multiple-consumers',
-        detail: `[${label}] is read by ${ids.length} nodes (${ids.join(', ')}) without split`,
+        detail: `[${label}] is read ${ids.length} times but produced ${produced} times; a second reader needs split`,
       });
     }
   });
